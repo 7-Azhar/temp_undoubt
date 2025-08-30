@@ -1,5 +1,6 @@
 const Doubt = require('../models/Doubt');
 const Room = require('../models/Room');
+const UserRoom = require('../models/UserRoom');
 
 const handleSocketConnection = (io, socket) => {
   console.log('New client connected');
@@ -22,6 +23,23 @@ const handleSocketConnection = (io, socket) => {
     socket.role = isHost ? 'host' : 'participant';
     socket.userId = userId;
     console.log(`Client joined room: ${roomId} as ${socket.role}`);
+    
+    // Track user participation
+    try {
+      await UserRoom.findOneAndUpdate(
+        { userId, roomId },
+        { 
+          userId, 
+          roomId, 
+          role: socket.role,
+          lastActivity: new Date()
+        },
+        { upsert: true, new: true }
+      );
+    } catch (e) {
+      console.error('Failed to track user participation:', e);
+    }
+    
     // Send room metadata to the joined client
     socket.emit('roomInfo', { roomId, topic });
 
@@ -87,8 +105,42 @@ const handleSocketConnection = (io, socket) => {
     if (socket.role !== 'host') {
       return; // only host can close room
     }
-    await Doubt.deleteMany({ roomId });
-    io.to(roomId).emit('roomClosed'); // Broadcast to all clients in the room
+    try {
+      // Mark room as closed instead of deleting
+      await Room.findOneAndUpdate(
+        { roomId },
+        { closed: true, closedAt: new Date() }
+      );
+      
+      // Keep doubts for history but mark room as closed
+      io.to(roomId).emit('roomClosed'); // Broadcast to all clients in the room
+    } catch (e) {
+      console.error('Failed to close room:', e);
+    }
+  });
+
+  // New event for post-session answer notifications
+  socket.on('postSessionAnswers', async (roomId, answeredDoubts) => {
+    if (socket.role !== 'host') {
+      return; // only host can send post-session notifications
+    }
+    
+    try {
+      console.log(`Post-session answers submitted for room ${roomId} by host ${socket.userId}`);
+      
+      // Notify all participants that their doubts have been answered
+      io.to(roomId).emit('postSessionAnswersSubmitted', {
+        roomId,
+        answeredCount: answeredDoubts.length,
+        hostId: socket.userId,
+        timestamp: new Date(),
+        message: `Your doubts from this session have been answered by the host!`
+      });
+      
+      console.log(`Post-session notification sent to room ${roomId}`);
+    } catch (e) {
+      console.error('Failed to send post-session notification:', e);
+    }
   });
 
   socket.on('disconnect', () => {

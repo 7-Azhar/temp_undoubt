@@ -8,6 +8,7 @@ import CreateRoomPage from './pages/CreateRoomPage';
 import JoinRoomPage from './pages/JoinRoomPage';
 import RoomPage from './pages/RoomPage';
 import LoginPage from './pages/LoginPage';
+import ProfilePage from './pages/ProfilePage';
 import { account } from './utils/appwrite';
 import AccessDeniedPage from './pages/AccessDeniedPage';
 import { toast } from 'react-toastify';
@@ -62,6 +63,12 @@ const Navigation = () => {
             <span className="text-gray-300 text-xs sm:hidden">
               {user.firstName}
             </span>
+            <Link
+              to="/profile"
+              className="px-2 py-1 sm:px-4 sm:py-2 text-xs sm:text-sm bg-orange-500 hover:bg-orange-600 rounded transition duration-300 mr-2"
+            >
+              Profile
+            </Link>
             <button
               onClick={handleLogout}
               className="px-2 py-1 sm:px-5 sm:py-2 text-xs sm:text-sm bg-red-600 hover:bg-red-700 rounded transition duration-300"
@@ -141,6 +148,12 @@ const AppRoutes = ({ isAuthenticated }) => {
           path="/join-room/:roomId"
           element={
             <ProtectedRoute><JoinRoomPage /></ProtectedRoute>
+          }
+        />
+        <Route
+          path="/profile"
+          element={
+            <ProtectedRoute><ProfilePage /></ProtectedRoute>
           }
         />
         <Route

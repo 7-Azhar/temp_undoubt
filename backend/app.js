@@ -1,77 +1,3 @@
-// const express = require('express');
-// const http = require('http');
-// const socketIo = require('socket.io');
-// const cors = require('cors');
-// const mongoose = require('mongoose');
-// const handleSocketConnection = require('./controllers/socketController');
-// const routes = require('./routes/routes'); // Import routes
-// require('dotenv').config(); // Load environment variables from .env file
-
-// const app = express();
-// const server = http.createServer(app);
-
-// // List of allowed origins
-// const allowedOrigins = [
-//   'https://undoubt.onrender.com', // Current frontend URL
-//   'https://expresso-frontend.onrender.com', // Another frontend URL if applicable
-//   'http://192.168.1.100:5173', // Local development frontend
-//   'http://localhost:5173', // Local development frontend (localhost)
-//   'https://expresso-app.vercel.app', // Vercel frontend URL
-//   'https://expresso-backend.vercel.app', // Vercel backend URL
-//   'https://undoubt-nine.vercel.app', // Vercel frontend URL
-//   'http://undoubt-nine.vercel.app', // Vercel frontend URL (http)
-//   'https://undoubt-vercel-4idc4w6q6-md-azhar-hussains-projects.vercel.app',
-//    'https://undoubt-vercel-1giwzjnwl-md-azhar-hussains-projects.vercel.app',
-//   // Add your actual Vercel URLs here after deployment
-// ];
-
-// // Configure CORS for Express
-// app.use(cors({
-//   origin: (origin, callback) => {
-//     if (!origin || allowedOrigins.includes(origin)) {
-//       callback(null, true);
-//     } else {
-//       callback(new Error('Not allowed by CORS'));
-//     }
-//   },
-//   methods: ['GET', 'POST', 'PUT', 'DELETE'], // Allowed HTTP methods
-//   credentials: true, // Allow cookies and credentials
-// }));
-
-// // Configure CORS for Socket.IO
-// const io = socketIo(server, {
-//   cors: {
-//     origin: allowedOrigins, // Allow requests from multiple origins
-//     methods: ['GET', 'POST'], // Allowed HTTP methods
-//     credentials: true, // Allow cookies and credentials
-//   },
-// });
-
-// // Middleware to parse JSON bodies
-// app.use(express.json());
-
-// // Use routes with /api prefix
-// app.use('/api', routes);
-
-// // Connect to MongoDB Atlas
-// const mongoUri = process.env.MONGO_URI; // Use MONGO_URI from .env file
-// mongoose.connect(mongoUri)
-//   .then(() => console.log('MongoDB connected'))
-//   .catch(err => console.log(err));
-
-// // Handle Socket.IO connections
-// io.on('connection', (socket) => {
-//   console.log('New client connected');
-//   handleSocketConnection(io, socket);
-//   socket.on('disconnect', () => {
-//     console.log('Client disconnected');
-//   });
-// });
-
-// // Start the server
-// const PORT = process.env.PORT || 3000;
-// server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
-
 const express = require("express");
 const http = require("http");
 const socketIo = require("socket.io");
@@ -80,6 +6,9 @@ const mongoose = require("mongoose");
 const handleSocketConnection = require("./controllers/socketController");
 const routes = require("./routes/routes");
 require("dotenv").config();
+
+console.log('🚀 App.js starting...');
+console.log('📦 Routes imported:', !!routes);
 
 const app = express();
 const server = http.createServer(app);
@@ -154,8 +83,33 @@ const io = socketIo(server, {
 // Middleware
 app.use(express.json());
 
+// Add debugging middleware to see all requests (BEFORE routes)
+app.use((req, res, next) => {
+  console.log(`${req.method} ${req.url} - ${new Date().toISOString()}`);
+  next();
+});
+
 // Routes
 app.use("/api", routes);
+
+console.log('🔗 Routes middleware registered with /api prefix');
+
+// Test route to verify server is working
+app.get('/test', (req, res) => {
+  console.log('✅ Test route called');
+  res.json({ message: 'Server is working!', timestamp: new Date().toISOString() });
+});
+
+// 404 handler for debugging
+app.use('*', (req, res) => {
+  console.log(`❌ 404 - Route not found: ${req.method} ${req.originalUrl}`);
+  res.status(404).json({ 
+    error: 'Route not found', 
+    method: req.method, 
+    url: req.originalUrl,
+    availableRoutes: ['/api/rooms', '/api/doubts', '/test']
+  });
+});
 
 // ✅ MongoDB connection
 const mongoUri = process.env.MONGO_URI;

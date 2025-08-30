@@ -23,6 +23,14 @@ const roomSchema = new mongoose.Schema({
     type: Date,
     default: Date.now,
   },
+  closed: {
+    type: Boolean,
+    default: false,
+  },
+  closedAt: {
+    type: Date,
+    default: null,
+  },
 });
 
 const Room = mongoose.model('Room', roomSchema);

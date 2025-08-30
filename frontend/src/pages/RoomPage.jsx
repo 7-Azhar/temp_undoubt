@@ -48,6 +48,7 @@ const RoomPage = ({ role }) => {
   const [qrFullscreenSize, setQrFullscreenSize] = useState(400);
   const [roomName, setRoomName] = useState('');
   const [animateStagger, setAnimateStagger] = useState(true);
+  const [roomStatus, setRoomStatus] = useState('active'); // 'active' or 'closed'
 
   useEffect(() => {
     socket.emit('joinRoom', roomId, role, user.id);
@@ -190,11 +191,17 @@ const RoomPage = ({ role }) => {
     (async () => {
       try {
         const resp = await getRoom(roomId);
-        if (resp && resp.exists && resp.room && typeof resp.room.topic === 'string') {
-          const apiName = resp.room.topic.trim();
+        if (resp && resp.exists && resp.room) {
+          const apiName = resp.room.topic?.trim();
           if (apiName) {
             setRoomName(apiName);
             try { localStorage.setItem(`roomName:${roomId}`, apiName); } catch (e) {}
+          }
+          // Check room status
+          if (resp.room.closed) {
+            setRoomStatus('closed');
+            setIsRoomClosed(true);
+            setRoomClosureMessage('This room is closed. You can view doubts and answers but cannot submit new ones.');
           }
         }
       } catch (e) {
@@ -648,8 +655,29 @@ const RoomPage = ({ role }) => {
         </div>
       )}
 
+      {/* Room Status Banner */}
+      {roomStatus === 'closed' && (
+        <div className="bg-gradient-to-r from-amber-600 to-orange-600 text-white p-4 text-center">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex items-center space-x-3">
+              <span className="text-2xl">🔒</span>
+              <div>
+                <h2 className="text-lg font-semibold">Room Closed</h2>
+                <p className="text-sm opacity-90">This room is no longer active. You can view all doubts and answers.</p>
+              </div>
+            </div>
+            <button
+              onClick={handleDownloadDoubts}
+              className="px-6 py-2 bg-white/20 hover:bg-white/30 text-white font-semibold rounded-lg transition-all duration-300 border border-white/30"
+            >
+              Download All Doubts
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Room Closure Message */}
-      {roomClosureMessage && (
+      {roomClosureMessage && !roomStatus === 'closed' && (
         <div className="bg-red-600 text-white p-4 text-center flex flex-col items-center gap-4">
           <p className="text-lg font-semibold">{roomClosureMessage}</p>
           {/* Download Doubts Button (visible to all users after room is closed) */}
@@ -665,50 +693,67 @@ const RoomPage = ({ role }) => {
       {/* Main Content */}
       <div className="max-w-7xl mx-auto px-4 py-6">
         {/* Doubt Input Section (for participants) */}
-        {role === 'participant' && !isRoomClosed && (
+        {role === 'participant' && (
           <div className="mb-8 rounded-xl p-6 backdrop-blur-sm border border-white/10 bg-gradient-to-br from-gray-900/60 via-gray-900/40 to-gray-800/40">
             <div className="space-y-4">
               <div className="flex items-center space-x-2">
                 <FaQuestionCircle className="text-blue-300" />
-                <h2 className="text-xl font-semibold text-gray-100">Ask Your Doubt</h2>
+                <h2 className="text-xl font-semibold text-gray-100">
+                  {roomStatus === 'closed' ? 'Room Closed - View Only' : 'Ask Your Doubt'}
+                </h2>
               </div>
-              <textarea
-                value={newDoubt}
-                onChange={handleDoubtChange}
-                placeholder="Type your doubt here..."
-                className="w-full h-24 p-4 bg-gray-900/80 text-gray-100 rounded-lg border border-blue-500/30 focus:border-blue-400 focus:outline-none resize-none placeholder-gray-400"
-                disabled={isRoomClosed}
-              />
-              {similarity > 0 && (
-                <div className="flex items-center space-x-2 text-sm">
-                  <span className="text-gray-300">Similarity:</span>
-                  <span className={`font-semibold ${similarity > 70 ? 'text-red-300' : similarity > 40 ? 'text-yellow-300' : 'text-green-300'}`}>
-                    {similarity.toFixed(1)}%
-                  </span>
-                  {similarity > 70 && (
-                    <span className="text-red-300 text-xs">(Consider checking existing doubts)</span>
-                  )}
-                </div>
-              )}
-              {similarDoubt && (
-                <div className="p-3 bg-red-900/20 border border-red-500/30 rounded-lg">
-                  <div className="flex items-start gap-2">
-                    <span className="text-red-300 text-sm">⚠️</span>
-                    <div className="flex-1">
-                      <p className="text-red-200 text-sm font-medium">Similar doubt already exists:</p>
-                      <p className="text-red-100 text-sm mt-1 italic">"{similarDoubt.text}"</p>
-                      <p className="text-red-300 text-xs mt-1">Upvotes: {similarDoubt.upvotes}</p>
+              
+              {roomStatus === 'closed' ? (
+                <div className="p-4 bg-amber-900/20 border border-amber-500/30 rounded-lg">
+                  <div className="flex items-center space-x-2">
+                    <span className="text-amber-300 text-lg">🔒</span>
+                    <div>
+                      <p className="text-amber-200 text-sm font-medium">This room is closed</p>
+                      <p className="text-amber-100 text-xs mt-1">You can view all doubts and answers but cannot submit new ones.</p>
                     </div>
                   </div>
                 </div>
+              ) : (
+                <>
+                  <textarea
+                    value={newDoubt}
+                    onChange={handleDoubtChange}
+                    placeholder="Type your doubt here..."
+                    className="w-full h-24 p-4 bg-gray-900/80 text-gray-100 rounded-lg border border-blue-500/30 focus:border-blue-400 focus:outline-none resize-none placeholder-gray-400"
+                    disabled={isRoomClosed}
+                  />
+                  {similarity > 0 && (
+                    <div className="flex items-center space-x-2 text-sm">
+                      <span className="text-gray-300">Similarity:</span>
+                      <span className={`font-semibold ${similarity > 70 ? 'text-red-300' : similarity > 40 ? 'text-yellow-300' : 'text-green-300'}`}>
+                        {similarity.toFixed(1)}%
+                      </span>
+                      {similarity > 70 && (
+                        <span className="text-red-300 text-xs">(Consider checking existing doubts)</span>
+                      )}
+                    </div>
+                  )}
+                  {similarDoubt && (
+                    <div className="p-3 bg-red-900/20 border border-red-500/30 rounded-lg">
+                      <div className="flex items-start gap-2">
+                        <span className="text-red-300 text-sm">⚠️</span>
+                        <div className="flex-1">
+                          <p className="text-red-200 text-sm font-medium">Similar doubt already exists:</p>
+                          <p className="text-red-100 text-sm mt-1 italic">"{similarDoubt.text}"</p>
+                          <p className="text-red-300 text-xs mt-1">Upvotes: {similarDoubt.upvotes}</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <button
+                    onClick={handleAddDoubt}
+                    disabled={isRoomClosed || newDoubt.trim() === ''}
+                    className="w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 disabled:bg-gray-700 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-all duration-300 transform hover:scale-105 disabled:transform-none"
+                  >
+                    Submit Doubt
+                  </button>
+                </>
               )}
-              <button
-                onClick={handleAddDoubt}
-                disabled={isRoomClosed || newDoubt.trim() === ''}
-                className="w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 disabled:bg-gray-700 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-all duration-300 transform hover:scale-105 disabled:transform-none"
-              >
-                Submit Doubt
-              </button>
             </div>
           </div>
         )}

@@ -3,8 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import socket from '../utils/socket';
 import QRCode from 'react-qr-code';
-import { FaCopy, FaEye, FaEyeSlash, FaQuestionCircle, FaCheckCircle, FaArrowRight, FaArrowUp, FaArrowDown, FaTimes, FaEdit } from 'react-icons/fa';
-import { AiFillStar, AiOutlineStar } from 'react-icons/ai';
+import { FaCopy, FaEye, FaEyeSlash, FaCheck, FaThumbsUp, FaQuestionCircle, FaCheckCircle, FaArrowUp, FaArrowDown, FaTimes } from 'react-icons/fa';
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import axios from 'axios';
@@ -31,7 +30,13 @@ const FRONTEND_URL = (() => {
 const RoomPage = ({ role }) => {
   const { roomId } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
+  // Redirect unauthenticated users to login, passing intended room path
+  useEffect(() => {
+    if (!isAuthenticated) {
+      navigate('/login', { replace: true, state: { from: `/room/${roomId}` } });
+    }
+  }, [isAuthenticated, roomId, navigate]);
 
   const [doubts, setDoubts] = useState([]);
   const [newDoubt, setNewDoubt] = useState('');
@@ -42,13 +47,9 @@ const RoomPage = ({ role }) => {
   const [roomClosureMessage, setRoomClosureMessage] = useState('');
   const [activeTab, setActiveTab] = useState('active'); // 'active' or 'answered'
   const [showQRCode, setShowQRCode] = useState(true);
-  const [recentlyAnswered, setRecentlyAnswered] = useState(new Set());
-  const [transitioningToAnswered, setTransitioningToAnswered] = useState(new Set());
   const [isQrFullscreen, setIsQrFullscreen] = useState(false);
   const [qrFullscreenSize, setQrFullscreenSize] = useState(400);
   const [roomName, setRoomName] = useState('');
-  const [animateStagger, setAnimateStagger] = useState(true);
-  const [roomStatus, setRoomStatus] = useState('active'); // 'active' or 'closed'
 
   useEffect(() => {
     socket.emit('joinRoom', roomId, role, user.id);
@@ -67,11 +68,6 @@ const RoomPage = ({ role }) => {
           try { localStorage.setItem(`roomName:${roomId}`, nm); } catch (e) {}
         }
       }
-    });
-    socket.on('roomTopicUpdated', ({ topic }) => {
-      const nm = (topic || '').trim();
-      setRoomName(nm);
-      try { localStorage.setItem(`roomName:${roomId}`, nm); } catch (e) {}
     });
 
     socket.on('newDoubt', (doubt) => {
@@ -106,43 +102,11 @@ const RoomPage = ({ role }) => {
     });
 
     socket.on('markAsAnswered', (doubtId, answered) => {
-      if (answered) {
-        // Stage slide-out in Active for all clients
-        setTransitioningToAnswered((prev) => new Set(prev).add(doubtId));
-        setTimeout(() => {
-          setDoubts((prevDoubts) =>
-            prevDoubts.map((doubt) =>
-              doubt.id === doubtId ? { ...doubt, answered: true } : doubt
-            )
-          );
-          setRecentlyAnswered((prev) => {
-            const next = new Set(prev);
-            next.add(doubtId);
-            return next;
-          });
-          setTimeout(() => {
-            setRecentlyAnswered((prev) => {
-              const next = new Set(prev);
-              next.delete(doubtId);
-              return next;
-            });
-          }, 600);
-          // Clean up exiting flag once moved
-          setTimeout(() => {
-            setTransitioningToAnswered((prev) => {
-              const next = new Set(prev);
-              next.delete(doubtId);
-              return next;
-            });
-          }, 120);
-        }, 150);
-      } else {
-        setDoubts((prevDoubts) =>
-          prevDoubts.map((doubt) =>
-            doubt.id === doubtId ? { ...doubt, answered } : doubt
-          )
-        );
-      }
+      setDoubts((prevDoubts) =>
+        prevDoubts.map((doubt) =>
+          doubt.id === doubtId ? { ...doubt, answered } : doubt
+        )
+      );
       toast.success('Doubt marked as answered!', {
         position: "top-right",
         autoClose: 3000,
@@ -170,9 +134,32 @@ const RoomPage = ({ role }) => {
       socket.off('downvoteDoubt');
       socket.off('markAsAnswered');
       socket.off('roomClosed');
-      socket.off('roomTopicUpdated');
     };
   }, [roomId, role, user.id, navigate]);
+
+  // Calculate similar doubt when newDoubt or doubts change
+  const [similarDoubt, setSimilarDoubt] = useState(null);
+  
+  useEffect(() => {
+    // Only check for similarity when we have a non-empty doubt and existing doubts
+    if (newDoubt.trim() && Array.isArray(doubts) && doubts.length > 0) {
+      const existingDoubtTexts = doubts.filter(d => d && d.text && typeof d.text === 'string').map(d => d.text);
+      if (existingDoubtTexts.length > 0) {
+        const bestMatch = stringSimilarity.findBestMatch(newDoubt, existingDoubtTexts);
+        if (bestMatch.bestMatch && bestMatch.bestMatch.rating > 0.7) {
+          const idx = bestMatch.bestMatchIndex;
+          setSimilarDoubt(doubts[idx]);
+          setSimilarity(bestMatch.bestMatch.rating * 100);
+        } else {
+          setSimilarDoubt(null);
+          setSimilarity(0);
+        }
+      }
+    } else {
+      setSimilarDoubt(null);
+      setSimilarity(0);
+    }
+  }, [newDoubt, doubts]);
 
   useEffect(() => {
     const fetchDoubts = async () => {
@@ -191,17 +178,11 @@ const RoomPage = ({ role }) => {
     (async () => {
       try {
         const resp = await getRoom(roomId);
-        if (resp && resp.exists && resp.room) {
-          const apiName = resp.room.topic?.trim();
+        if (resp && resp.exists && resp.room && typeof resp.room.topic === 'string') {
+          const apiName = resp.room.topic.trim();
           if (apiName) {
             setRoomName(apiName);
             try { localStorage.setItem(`roomName:${roomId}`, apiName); } catch (e) {}
-          }
-          // Check room status
-          if (resp.room.closed) {
-            setRoomStatus('closed');
-            setIsRoomClosed(true);
-            setRoomClosureMessage('This room is closed. You can view doubts and answers but cannot submit new ones.');
           }
         }
       } catch (e) {
@@ -209,13 +190,6 @@ const RoomPage = ({ role }) => {
       }
     })();
   }, [roomId]);
-
-  // Run stagger animation only on initial mount and when tab changes
-  useEffect(() => {
-    setAnimateStagger(true);
-    const timer = setTimeout(() => setAnimateStagger(false), 700);
-    return () => clearTimeout(timer);
-  }, [activeTab]);
 
   const handleAddDoubt = () => {
     if (newDoubt.trim() === '') {
@@ -279,20 +253,7 @@ const RoomPage = ({ role }) => {
   };
 
   const handleMarkAsAnswered = (id) => {
-    // Phase 1: animate out from Active tab before server update
-    setTransitioningToAnswered((prev) => new Set(prev).add(id));
-    setTimeout(() => {
-      socket.emit('markAsAnswered', roomId, id);
-      // Phase 2: after answered event arrives, item will move to Answered and play slide-in
-      // Clean up the transitioning flag slightly after to allow removal from Active
-      setTimeout(() => {
-        setTransitioningToAnswered((prev) => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-      }, 100);
-    }, 250);
+    socket.emit('markAsAnswered', roomId, id);
   };
 
   const handleCopyRoomId = () => {
@@ -419,7 +380,7 @@ const RoomPage = ({ role }) => {
   };
 
   // Separate active and answered doubts
-  const activeDoubts = doubts.filter(doubt => !doubt.answered || transitioningToAnswered.has(doubt.id));
+  const activeDoubts = doubts.filter(doubt => !doubt.answered);
   const answeredDoubts = doubts.filter(doubt => doubt.answered);
 
   // Sort doubts by upvotes and then by creation time
@@ -437,23 +398,13 @@ const RoomPage = ({ role }) => {
     return b.upvotes - a.upvotes;
   });
 
-  const DoubtCard = ({ doubt, isAnswered = false, isExiting = false }) => {
-    const isUpvoted = upvotedDoubts.has(doubt.id);
-    const badgeColorClasses = isAnswered
-      ? 'text-emerald-200 border-emerald-400/40 bg-emerald-900/20'
-      : isUpvoted
-        ? 'text-yellow-200 border-yellow-400/40 bg-yellow-900/20'
-        : 'text-blue-200 border-blue-400/40 bg-blue-900/20';
-
-    const dotColorClass = isAnswered ? 'bg-emerald-300' : (isUpvoted ? 'bg-yellow-300' : 'bg-blue-300');
-
-    return (
+  const DoubtCard = ({ doubt, isAnswered = false }) => (
     <div
       className={`relative p-4 mb-4 rounded-xl shadow-lg transition-all duration-300 hover:shadow-xl transform hover:scale-[1.01] ${
         isAnswered 
           ? 'bg-emerald-900/30 border border-emerald-400/30' 
           : 'bg-gray-900/50 border border-blue-500/30'
-      } ${isAnswered && recentlyAnswered.has(doubt.id) ? 'doubt-slide-in answered-sweep' : ''} ${!isAnswered && isExiting ? 'doubt-slide-out-left' : ''}`}
+      }`}
     >
       <div className="flex items-start justify-between">
         <div className="flex-1 mr-3">
@@ -462,8 +413,7 @@ const RoomPage = ({ role }) => {
           </p>
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-4">
-              <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-semibold border ${badgeColorClasses} ${isUpvoted && !isAnswered ? 'ring-1 ring-yellow-400/30 scale-[1.02]' : ''} transition-transform`}> 
-                <span className={`w-1.5 h-1.5 rounded-full mr-2 ${dotColorClass}`}></span>
+              <span className={`text-sm font-semibold ${isAnswered ? 'text-emerald-300' : 'text-blue-300'}`}>
                 {doubt.upvotes} upvotes
               </span>
               {isAnswered && (
@@ -473,66 +423,48 @@ const RoomPage = ({ role }) => {
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-3 flex-wrap justify-end">
+            <div className="flex items-center space-x-2">
               {role === 'host' && (
                 <>
                   <button
                     onClick={() => handleToggleEmailVisibility(doubt.id)}
-                    className="px-3 py-2 text-gray-200 hover:text-white bg-gray-700/30 hover:bg-gray-700/50 border border-gray-500/30 rounded-lg transition-colors shrink-0 flex items-center gap-2"
+                    className="p-2 text-gray-300 hover:text-white transition-colors"
                     title={visibleEmails.has(doubt.id) ? 'Hide email' : 'Show email'}
                   >
                     {visibleEmails.has(doubt.id) ? <FaEyeSlash /> : <FaEye />}
-                    <span className="hidden sm:inline text-sm">Email</span>
                   </button>
                   {visibleEmails.has(doubt.id) && (
-                    <span className="text-xs text-gray-200 bg-gray-800 px-2 py-1 rounded border border-gray-700 max-w-[60vw] sm:max-w-xs overflow-hidden text-ellipsis whitespace-nowrap">
+                    <span className="text-xs text-gray-200 bg-gray-800 px-2 py-1 rounded border border-gray-700">
                       {doubt.user}
                     </span>
                   )}
-                  <span className="hidden sm:block w-px h-6 bg-white/10" />
                   {!isAnswered && (
                     <button
                       onClick={() => handleMarkAsAnswered(doubt.id)}
-                      className="px-3 py-2 text-emerald-100 bg-emerald-700/30 hover:bg-emerald-600/40 border border-emerald-400/40 rounded-lg transition-colors flex items-center gap-2 shrink-0"
+                      className="p-2 text-emerald-300 hover:text-emerald-200 transition-colors"
                       title="Mark as answered"
                     >
-                      <FaArrowRight className="text-2xl" />
-                      <span className="hidden sm:inline text-sm font-semibold">Mark answered</span>
+                      <FaCheck />
                     </button>
                   )}
                 </>
               )}
-              {role !== 'host' && (
-                <button
-                  onClick={() => handleToggleUpvote(doubt.id)}
-                  className={`p-2 rounded-full transition-all duration-200 ${
-                    upvotedDoubts.has(doubt.id) 
-                      ? 'text-yellow-300 bg-yellow-900/20 ring-1 ring-yellow-400/30' 
-                      : 'text-gray-400 hover:text-yellow-300 hover:bg-yellow-900/10'
-                  }`}
-                  title={upvotedDoubts.has(doubt.id) ? 'Remove upvote' : 'Upvote'}
-                >
-                  {upvotedDoubts.has(doubt.id) ? (
-                    <AiFillStar className="text-xl" />
-                  ) : (
-                    <AiOutlineStar className="text-xl" />
-                  )}
-                </button>
-              )}
+              <button
+                onClick={() => handleToggleUpvote(doubt.id)}
+                className={`p-2 rounded-full transition-all duration-200 ${
+                  upvotedDoubts.has(doubt.id) 
+                    ? 'text-blue-300 bg-blue-900/40' 
+                    : 'text-gray-400 hover:text-blue-300 hover:bg-blue-900/30'
+                }`}
+                title={upvotedDoubts.has(doubt.id) ? 'Remove upvote' : 'Upvote'}
+              >
+                <FaThumbsUp />
+              </button>
             </div>
           </div>
         </div>
       </div>
     </div>
-  );
-  };
-
-  const similarDoubt = doubts.find(
-    (doubt) =>
-      doubt &&
-      doubt.text &&
-      typeof doubt.text === 'string' &&
-      stringSimilarity.compareTwoStrings(newDoubt, doubt.text) > 0.7
   );
 
   return (
@@ -544,34 +476,19 @@ const RoomPage = ({ role }) => {
             <div className="flex items-center space-x-3">
               <div className="flex flex-col">
                 {roomName && (
-                  <div className="flex items-center gap-2">
-                    {role === 'host' ? (
-                      <input
-                        value={roomName}
-                        onChange={(e) => setRoomName(e.target.value)}
-                        onBlur={() => socket.emit('updateRoomTopic', roomId, roomName)}
-                        placeholder="Room topic"
-                        className="text-xl sm:text-2xl md:text-3xl font-bold bg-transparent border-b border-white/20 focus:border-white/40 focus:outline-none px-1"
-                      />
-                    ) : (
-                      <h1 className="text-xl sm:text-2xl md:text-3xl font-bold">{roomName}</h1>
-                    )}
-                    <span className={`text-[10px] sm:text-xs px-2 py-1 rounded-full border ${role==='host' ? 'bg-purple-700/30 text-purple-200 border-purple-400/30' : 'bg-blue-700/30 text-blue-200 border-blue-400/30'}`}>
-                      {role === 'host' ? 'HOST' : 'PARTICIPANT'}
-                    </span>
-                  </div>
+                  <h1 className="text-xl sm:text-2xl md:text-3xl font-bold">
+                    {roomName}
+                  </h1>
                 )}
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="inline-block text-xs sm:text-sm text-gray-300 bg-gray-800 px-2 py-0.5 rounded">ID: {roomId}</span>
-                  <button
-                    onClick={handleCopyRoomId}
-                    className="p-1.5 text-gray-300 hover:text-white transition-colors hover:bg-gray-700/30 rounded"
-                    title="Copy Room ID"
-                  >
-                    <FaCopy className="text-sm" />
-                  </button>
-                </div>
+                <span className="mt-0.5 inline-block text-xs sm:text-sm text-gray-300 bg-gray-800 px-2 py-0.5 rounded self-start">ID: {roomId}</span>
               </div>
+              <button
+                onClick={handleCopyRoomId}
+                className="p-2 text-gray-300 hover:text-white transition-colors"
+                title="Copy Room ID"
+              >
+                <FaCopy />
+              </button>
             </div>
             <div className="flex items-center gap-2 flex-wrap justify-end">
               {role !== 'participant' && (
@@ -593,7 +510,7 @@ const RoomPage = ({ role }) => {
               {role !== 'host' && (
                 <button
                   onClick={handleLeaveRoom}
-                  className="px-3 py-1.5 text-xs sm:text-sm bg-orange-600 hover:bg-orange-700 rounded-lg transition-colors text-white shrink-0"
+                  className="px-3 py-1.5 text-xs sm:text-sm bg-gray-600 hover:bg-gray-700 rounded-lg transition-colors"
                 >
                   Leave
                 </button>
@@ -655,29 +572,8 @@ const RoomPage = ({ role }) => {
         </div>
       )}
 
-      {/* Room Status Banner */}
-      {roomStatus === 'closed' && (
-        <div className="bg-gradient-to-r from-amber-600 to-orange-600 text-white p-4 text-center">
-          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center space-x-3">
-              <span className="text-2xl">🔒</span>
-              <div>
-                <h2 className="text-lg font-semibold">Room Closed</h2>
-                <p className="text-sm opacity-90">This room is no longer active. You can view all doubts and answers.</p>
-              </div>
-            </div>
-            <button
-              onClick={handleDownloadDoubts}
-              className="px-6 py-2 bg-white/20 hover:bg-white/30 text-white font-semibold rounded-lg transition-all duration-300 border border-white/30"
-            >
-              Download All Doubts
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Room Closure Message */}
-      {roomClosureMessage && !roomStatus === 'closed' && (
+      {roomClosureMessage && (
         <div className="bg-red-600 text-white p-4 text-center flex flex-col items-center gap-4">
           <p className="text-lg font-semibold">{roomClosureMessage}</p>
           {/* Download Doubts Button (visible to all users after room is closed) */}
@@ -693,67 +589,50 @@ const RoomPage = ({ role }) => {
       {/* Main Content */}
       <div className="max-w-7xl mx-auto px-4 py-6">
         {/* Doubt Input Section (for participants) */}
-        {role === 'participant' && (
+        {role === 'participant' && !isRoomClosed && (
           <div className="mb-8 rounded-xl p-6 backdrop-blur-sm border border-white/10 bg-gradient-to-br from-gray-900/60 via-gray-900/40 to-gray-800/40">
             <div className="space-y-4">
               <div className="flex items-center space-x-2">
                 <FaQuestionCircle className="text-blue-300" />
-                <h2 className="text-xl font-semibold text-gray-100">
-                  {roomStatus === 'closed' ? 'Room Closed - View Only' : 'Ask Your Doubt'}
-                </h2>
+                <h2 className="text-xl font-semibold text-gray-100">Ask Your Doubt</h2>
               </div>
-              
-              {roomStatus === 'closed' ? (
-                <div className="p-4 bg-amber-900/20 border border-amber-500/30 rounded-lg">
-                  <div className="flex items-center space-x-2">
-                    <span className="text-amber-300 text-lg">🔒</span>
-                    <div>
-                      <p className="text-amber-200 text-sm font-medium">This room is closed</p>
-                      <p className="text-amber-100 text-xs mt-1">You can view all doubts and answers but cannot submit new ones.</p>
+              <textarea
+                value={newDoubt}
+                onChange={handleDoubtChange}
+                placeholder="Type your doubt here..."
+                className="w-full h-24 p-4 bg-gray-900/80 text-gray-100 rounded-lg border border-blue-500/30 focus:border-blue-400 focus:outline-none resize-none placeholder-gray-400"
+                disabled={isRoomClosed}
+              />
+              {similarity > 0 && (
+                <div className="flex items-center space-x-2 text-sm">
+                  <span className="text-gray-300">Similarity:</span>
+                  <span className={`font-semibold ${similarity > 70 ? 'text-red-300' : similarity > 40 ? 'text-yellow-300' : 'text-green-300'}`}>
+                    {similarity.toFixed(1)}%
+                  </span>
+                  {similarity > 70 && (
+                    <span className="text-red-300 text-xs">(Consider checking existing doubts)</span>
+                  )}
+                </div>
+              )}
+              {similarDoubt && (
+                <div className="p-3 bg-red-900/20 border border-red-500/30 rounded-lg">
+                  <div className="flex items-start gap-2">
+                    <span className="text-red-300 text-sm">⚠️</span>
+                    <div className="flex-1">
+                      <p className="text-red-200 text-sm font-medium">Similar doubt already exists:</p>
+                      <p className="text-red-100 text-sm mt-1 italic">"{similarDoubt.text}"</p>
+                      <p className="text-red-300 text-xs mt-1">Upvotes: {similarDoubt.upvotes}</p>
                     </div>
                   </div>
                 </div>
-              ) : (
-                <>
-                  <textarea
-                    value={newDoubt}
-                    onChange={handleDoubtChange}
-                    placeholder="Type your doubt here..."
-                    className="w-full h-24 p-4 bg-gray-900/80 text-gray-100 rounded-lg border border-blue-500/30 focus:border-blue-400 focus:outline-none resize-none placeholder-gray-400"
-                    disabled={isRoomClosed}
-                  />
-                  {similarity > 0 && (
-                    <div className="flex items-center space-x-2 text-sm">
-                      <span className="text-gray-300">Similarity:</span>
-                      <span className={`font-semibold ${similarity > 70 ? 'text-red-300' : similarity > 40 ? 'text-yellow-300' : 'text-green-300'}`}>
-                        {similarity.toFixed(1)}%
-                      </span>
-                      {similarity > 70 && (
-                        <span className="text-red-300 text-xs">(Consider checking existing doubts)</span>
-                      )}
-                    </div>
-                  )}
-                  {similarDoubt && (
-                    <div className="p-3 bg-red-900/20 border border-red-500/30 rounded-lg">
-                      <div className="flex items-start gap-2">
-                        <span className="text-red-300 text-sm">⚠️</span>
-                        <div className="flex-1">
-                          <p className="text-red-200 text-sm font-medium">Similar doubt already exists:</p>
-                          <p className="text-red-100 text-sm mt-1 italic">"{similarDoubt.text}"</p>
-                          <p className="text-red-300 text-xs mt-1">Upvotes: {similarDoubt.upvotes}</p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                  <button
-                    onClick={handleAddDoubt}
-                    disabled={isRoomClosed || newDoubt.trim() === ''}
-                    className="w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 disabled:bg-gray-700 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-all duration-300 transform hover:scale-105 disabled:transform-none"
-                  >
-                    Submit Doubt
-                  </button>
-                </>
               )}
+              <button
+                onClick={handleAddDoubt}
+                disabled={isRoomClosed || newDoubt.trim() === ''}
+                className="w-full sm:w-auto px-6 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-all duration-300 transform hover:scale-105 disabled:transform-none"
+              >
+                Submit Doubt
+              </button>
             </div>
           </div>
         )}
@@ -785,7 +664,7 @@ const RoomPage = ({ role }) => {
         </div>
 
         {/* Doubts Container */}
-        <div className="space-y-6 border border-white/10 rounded-xl p-4 bg-black/10">
+        <div className="space-y-6">
           {activeTab === 'active' ? (
             <div>
               <h3 className="text-xl font-semibold mb-4 flex items-center">
@@ -801,9 +680,9 @@ const RoomPage = ({ role }) => {
                   )}
                 </div>
               ) : (
-                <div className={`space-y-4 ${animateStagger ? 'stagger-in' : ''}`}> 
+                <div className="space-y-4">
                   {sortedActiveDoubts.map((doubt) => (
-                    <DoubtCard key={doubt.id} doubt={doubt} isExiting={transitioningToAnswered.has(doubt.id)} />
+                    <DoubtCard key={doubt.id} doubt={doubt} />
                   ))}
                 </div>
               )}
@@ -820,7 +699,7 @@ const RoomPage = ({ role }) => {
                   <p className="text-xl text-gray-200">No answered doubts yet</p>
                 </div>
               ) : (
-                <div className={`space-y-4 ${animateStagger ? 'stagger-in' : ''}`}> 
+                <div className="space-y-4">
                   {sortedAnsweredDoubts.map((doubt) => (
                     <DoubtCard key={doubt.id} doubt={doubt} isAnswered={true} />
                   ))}

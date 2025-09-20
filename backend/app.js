@@ -2,6 +2,7 @@ const express = require("express");
 const http = require("http");
 const socketIo = require("socket.io");
 const cors = require("cors");
+const compression = require("compression");
 const mongoose = require("mongoose");
 const handleSocketConnection = require("./controllers/socketController");
 const routes = require("./routes/routes");
@@ -82,6 +83,20 @@ const io = socketIo(server, {
 
 // Middleware
 app.use(express.json());
+
+// Enable compression for all responses
+app.use(compression({
+  level: 6, // Compression level (0-9, where 9 is best compression but slowest)
+  threshold: 0, // Compress all responses
+  filter: (req, res) => {
+    // Don't compress responses with this header
+    if (req.headers['x-no-compression']) {
+      return false;
+    }
+    // Compress everything else
+    return compression.filter(req, res);
+  }
+}));
 
 // Add debugging middleware to see all requests (BEFORE routes)
 app.use((req, res, next) => {

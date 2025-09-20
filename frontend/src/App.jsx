@@ -1,18 +1,20 @@
-import React, { useEffect, useState, createContext, useContext } from 'react';
+import React, { useEffect, useState, createContext, useContext, Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { logOut } from './config/firebase';
 import ProtectedRoute, { HostProtectedRoute, ParticipantProtectedRoute } from './components/ProtectedRoute';
-import HomePage from './pages/HomePage';
-import CreateRoomPage from './pages/CreateRoomPage';
-import JoinRoomPage from './pages/JoinRoomPage';
-import RoomPage from './pages/RoomPage';
-import LoginPage from './pages/LoginPage';
-import ProfilePage from './pages/ProfilePage';
 import { account } from './utils/appwrite';
-import AccessDeniedPage from './pages/AccessDeniedPage';
 import { toast } from 'react-toastify';
 import './App.css';
+
+// Lazy load page components for better performance
+const HomePage = lazy(() => import('./pages/HomePage'));
+const CreateRoomPage = lazy(() => import('./pages/CreateRoomPage'));
+const JoinRoomPage = lazy(() => import('./pages/JoinRoomPage'));
+const RoomPage = lazy(() => import('./pages/RoomPage'));
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const AccessDeniedPage = lazy(() => import('./pages/AccessDeniedPage'));
 
 const UserContext = createContext({ user: null, setUser: () => {} });
 export const useUser = () => useContext(UserContext);
@@ -89,23 +91,28 @@ const Navigation = () => {
   );
 };
 
+// Loading spinner component for Suspense fallback
+const LoadingSpinner = () => (
+  <div className="min-h-screen bg-gradient-to-br from-blue-900 via-purple-800 to-black flex items-center justify-center">
+    <div className="text-center">
+      <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-orange-500 mx-auto mb-4"></div>
+      <p className="text-white text-lg">Loading...</p>
+    </div>
+  </div>
+);
+
 const AppContent = () => {
   const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-900 via-purple-800 to-black flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-orange-500 mx-auto mb-4"></div>
-          <p className="text-white text-lg">Loading...</p>
-        </div>
-      </div>
-    );
+    return <LoadingSpinner />;
   }
 
   return (
     <Router>
-      <AppRoutes isAuthenticated={isAuthenticated} />
+      <Suspense fallback={<LoadingSpinner />}>
+        <AppRoutes isAuthenticated={isAuthenticated} />
+      </Suspense>
     </Router>
   );
 };

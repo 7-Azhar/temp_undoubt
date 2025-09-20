@@ -5,7 +5,8 @@ import { FaHistory, FaUsers, FaCrown, FaEye, FaLock, FaUnlock, FaClock, FaCheckC
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import axios from 'axios';
-import PostSessionAnswering from '../components/PostSessionAnswering';
+// PostSessionAnswering import removed as functionality is merged with ViewClosedRoomDoubts
+import ViewClosedRoomDoubts from '../components/ViewClosedRoomDoubts';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
@@ -17,7 +18,8 @@ const ProfilePage = () => {
   const [activeTab, setActiveTab] = useState('all'); // 'all', 'hosted', 'participated'
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState('recent'); // 'recent', 'oldest', 'name', 'doubts'
-  const [showPostSessionAnswering, setShowPostSessionAnswering] = useState(false);
+  // PostSessionAnswering state removed as functionality is merged with ViewClosedRoomDoubts
+  const [showViewClosedRoomDoubts, setShowViewClosedRoomDoubts] = useState(false);
   const [selectedRoom, setSelectedRoom] = useState(null);
 
   useEffect(() => {
@@ -52,17 +54,22 @@ const ProfilePage = () => {
   };
 
   const handleViewRoom = (room) => {
-    if (room.role === 'host') {
-      navigate(`/host/${room.roomId}`);
+    if (room.closed) {
+      // For closed rooms, show all doubts with the ViewClosedRoomDoubts component
+      // This now handles both viewing and answering functionality
+      setSelectedRoom(room);
+      setShowViewClosedRoomDoubts(true);
     } else {
-      navigate(`/room/${room.roomId}`);
+      // For active rooms, navigate to the room page
+      if (room.role === 'host') {
+        navigate(`/host/${room.roomId}`);
+      } else {
+        navigate(`/room/${room.roomId}`);
+      }
     }
   };
 
-  const handlePostSessionAnswering = (room) => {
-    setSelectedRoom(room);
-    setShowPostSessionAnswering(true);
-  };
+  // handlePostSessionAnswering functionality merged into handleViewRoom
 
   const handleAnswerSubmitted = (answeredDoubt) => {
     // Update the room's doubt count in local state
@@ -85,7 +92,7 @@ const ProfilePage = () => {
     }
     
     // Return to profile view
-    setShowPostSessionAnswering(false);
+    setShowViewClosedRoomDoubts(false);
     setSelectedRoom(null);
   };
 
@@ -208,25 +215,28 @@ const ProfilePage = () => {
     );
   }
 
-  // Show Post-Session Answering component if active
-  if (showPostSessionAnswering && selectedRoom) {
+  // PostSessionAnswering component removed as functionality is merged with ViewClosedRoomDoubts
+
+  // Show ViewClosedRoomDoubts component if active
+  if (showViewClosedRoomDoubts && selectedRoom) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-blue-900 via-purple-800 to-black">
         <div className="container mx-auto px-4 py-8">
           {/* Back Button */}
           <div className="mb-6">
             <button
-              onClick={() => setShowPostSessionAnswering(false)}
+              onClick={() => setShowViewClosedRoomDoubts(false)}
               className="inline-flex items-center px-4 py-2 text-gray-300 hover:text-white transition-colors"
             >
               ← Back to Profile
             </button>
           </div>
           
-          <PostSessionAnswering
+          <ViewClosedRoomDoubts
             roomId={selectedRoom.roomId}
             roomTopic={selectedRoom.topic}
             onAnswerSubmitted={handleAnswerSubmitted}
+            onBack={() => setShowViewClosedRoomDoubts(false)}
           />
         </div>
       </div>
@@ -445,24 +455,24 @@ const ProfilePage = () => {
                     <div className="flex items-center space-x-3">
                       {getStatusBadge(room)}
                       
-                      {/* Post-Session Answering Button for Hosts of Closed Rooms */}
-                      {room.role === 'host' && room.closed && room.unansweredCount > 0 && (
-                        <button
-                          onClick={() => handlePostSessionAnswering(room)}
-                          className="inline-flex items-center px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-lg transition-colors duration-200 hover:shadow-lg"
-                          title="Answer unanswered doubts from this session"
-                        >
-                          <FaReply className="w-4 h-4 mr-2" />
-                          Answer Doubts
-                        </button>
-                      )}
-                      
+                      {/* Combined View/Answer Room Button */}
                       <button
                         onClick={() => handleViewRoom(room)}
                         className="inline-flex items-center px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg transition-colors duration-200 hover:shadow-lg"
+                        title={room.role === 'host' && room.closed && room.unansweredCount > 0 ? "View room and answer unanswered doubts" : "View room details"}
                       >
-                        <FaEye className="w-4 h-4 mr-2" />
-                        View Room
+                        {room.role === 'host' && room.closed && room.unansweredCount > 0 ? (
+                          <>
+                            <FaEye className="w-4 h-4 mr-1" />
+                            <FaReply className="w-4 h-4 mr-2" />
+                            View & Answer
+                          </>
+                        ) : (
+                          <>
+                            <FaEye className="w-4 h-4 mr-2" />
+                            View Room
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>

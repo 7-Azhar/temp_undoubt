@@ -1,25 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { FaReply, FaCheckCircle, FaClock, FaThumbsUp, FaUser, FaSave, FaTimes, FaPaperPlane, FaQuestionCircle, FaLightbulb } from 'react-icons/fa';
+import { FaReply, FaCheckCircle, FaClock, FaThumbsUp, FaUser, FaSave, FaTimes, FaPaperPlane, FaQuestionCircle, FaLightbulb, FaFilter } from 'react-icons/fa';
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import axios from 'axios';
-import io from 'socket.io-client';
+import { io } from 'socket.io-client';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 const SOCKET_SERVER_URL = import.meta.env.VITE_SOCKET_SERVER_URL || 'http://localhost:3000';
 
 const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
   const { user } = useAuth();
-  const [unansweredDoubts, setUnansweredDoubts] = useState([]);
+  const [allDoubts, setAllDoubts] = useState({ answered: [], unanswered: [] });
   const [loading, setLoading] = useState(true);
   const [answers, setAnswers] = useState({}); // Store answers for each doubt
   const [submitting, setSubmitting] = useState(false);
-  const [showSubmitModal, setShowSubmitModal] = useState(false);
+  // Submit modal state removed
   const [socket, setSocket] = useState(null);
+  const [activeTab, setActiveTab] = useState('unanswered'); // 'all', 'answered', 'unanswered'
 
   useEffect(() => {
-    fetchUnansweredDoubts();
+    fetchAllDoubts();
     
     // Initialize socket connection
     const newSocket = io(SOCKET_SERVER_URL);
@@ -32,21 +33,21 @@ const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
     };
   }, [roomId]);
 
-  const fetchUnansweredDoubts = async () => {
+  const fetchAllDoubts = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(`${API_BASE_URL}/rooms/${roomId}/unanswered-doubts?hostId=${user.id}`);
-      setUnansweredDoubts(response.data);
+      const response = await axios.get(`${API_BASE_URL}/rooms/${roomId}/doubts-with-answers`);
+      setAllDoubts(response.data);
       
-      // Initialize answers object with empty strings
+      // Initialize answers object with empty strings for unanswered doubts
       const initialAnswers = {};
-      response.data.forEach(doubt => {
+      response.data.unanswered.forEach(doubt => {
         initialAnswers[doubt.id] = '';
       });
       setAnswers(initialAnswers);
     } catch (error) {
-      console.error('Failed to fetch unanswered doubts:', error);
-      toast.error('Failed to load unanswered doubts');
+      console.error('Failed to fetch doubts:', error);
+      toast.error('Failed to load doubts');
     } finally {
       setLoading(false);
     }
@@ -58,62 +59,81 @@ const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
       [doubtId]: answerText
     }));
   };
-
-  const handleSubmitAllAnswers = async () => {
-    // Check if all doubts have answers
-    const unansweredCount = Object.values(answers).filter(answer => !answer.trim()).length;
-    if (unansweredCount > 0) {
-      toast.error(`Please answer all ${unansweredCount} remaining doubts before submitting`);
+  
+  const handleSubmitSingleAnswer = async (doubtId) => {
+    if (!answers[doubtId] || !answers[doubtId].trim()) {
+      toast.error('Please provide an answer before submitting');
       return;
     }
-
+    
     try {
-      setSubmitting(true);
+      await axios.post(`${API_BASE_URL}/doubts/${doubtId}/answer`, {
+        roomId,
+        hostId: user.id,
+        answer: answers[doubtId].trim(),
+        answerType: 'post-session'
+      });
       
-      // Submit all answers
-      const promises = unansweredDoubts.map(doubt => 
-        axios.post(`${API_BASE_URL}/doubts/${doubt.id}/answer`, {
-          roomId,
-          hostId: user.id,
-          answer: answers[doubt.id].trim(),
-          answerType: 'post-session'
-        })
-      );
-
-      await Promise.all(promises);
-      
-      // Send socket notification to all participants
+      // Send socket notification
       if (socket) {
-        socket.emit('postSessionAnswers', roomId, unansweredDoubts);
+        const doubt = allDoubts.unanswered.find(d => d.id === doubtId);
+        if (doubt) {
+          socket.emit('postSessionAnswers', roomId, [doubt]);
+        }
       }
       
-      toast.success(`Successfully answered all ${unansweredDoubts.length} doubts! All participants have been notified.`);
+      toast.success('Answer submitted successfully!');
       
-      // Notify parent component
-      if (onAnswerSubmitted) {
-        onAnswerSubmitted({ answeredCount: unansweredDoubts.length });
-      }
-      
-      // Close the modal
-      setShowSubmitModal(false);
+      // Refresh doubts to update the UI
+      fetchAllDoubts();
       
     } catch (error) {
-      console.error('Failed to submit answers:', error);
-      toast.error('Failed to submit some answers. Please try again.');
-    } finally {
-      setSubmitting(false);
+      console.error('Failed to submit answer:', error);
+      toast.error('Failed to submit answer. Please try again.');
     }
   };
 
+  // handleSubmitAllAnswers function removed
+  
+  // Socket notification code for individual answers is handled in handleSubmitAnswer function
+
+  // Helper function to count doubts with answers provided
   const getAnsweredCount = () => {
-    return Object.values(answers).filter(answer => answer.trim()).length;
+    return Object.values(answers).filter(answer => answer && answer.trim()).length;
   };
 
+  // Helper function to count remaining doubts that need answers
   const getUnansweredCount = () => {
-    return unansweredDoubts.length - getAnsweredCount();
+    return allDoubts.unanswered.length - getAnsweredCount();
+  };
+  
+  // Helper function to filter doubts based on active tab
+  const getFilteredDoubts = () => {
+    // Make sure allDoubts has the expected structure
+    if (!allDoubts.answered || !Array.isArray(allDoubts.answered)) {
+      console.error('allDoubts.answered is not an array:', allDoubts.answered);
+      allDoubts.answered = [];
+    }
+    
+    if (!allDoubts.unanswered || !Array.isArray(allDoubts.unanswered)) {
+      console.error('allDoubts.unanswered is not an array:', allDoubts.unanswered);
+      allDoubts.unanswered = [];
+    }
+    
+    switch (activeTab) {
+      case 'all':
+        return [...allDoubts.answered, ...allDoubts.unanswered];
+      case 'answered':
+        return allDoubts.answered;
+      case 'unanswered':
+      default:
+        return allDoubts.unanswered;
+    }
   };
 
-  const formatDate = (date) => {
+  // Helper function for date formatting
+  const formatDetailedDate = (date) => {
+    if (!date) return 'Unknown date';
     return new Date(date).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
@@ -140,7 +160,7 @@ const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
     );
   }
 
-  if (unansweredDoubts.length === 0) {
+  if (allDoubts.unanswered.length === 0 && activeTab === 'unanswered') {
     return (
       <div className="post-session-answering min-h-screen bg-gradient-to-br from-blue-900 via-purple-800 to-black flex items-center justify-center">
         <div className="text-center">
@@ -154,6 +174,12 @@ const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
               Your participants will be able to see all the answers in their room history.
             </p>
           </div>
+          <button 
+            onClick={() => setActiveTab('all')} 
+            className="mt-6 px-6 py-3 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-lg font-semibold transition-all duration-300 hover:shadow-lg hover:shadow-blue-500/25 transform hover:scale-105"
+          >
+            View All Doubts
+          </button>
         </div>
       </div>
     );
@@ -184,8 +210,8 @@ const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
               <div className="w-16 h-16 bg-orange-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
                 <FaQuestionCircle className="text-orange-400 text-2xl" />
               </div>
-              <div className="text-3xl font-bold text-orange-400 mb-2">{unansweredDoubts.length}</div>
-              <div className="text-gray-300 font-medium">Total Unanswered</div>
+              <div className="text-3xl font-bold text-orange-400 mb-2">{allDoubts.total}</div>
+              <div className="text-gray-300 font-medium">Total Doubts</div>
             </div>
           </div>
 
@@ -194,7 +220,7 @@ const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
               <div className="w-16 h-16 bg-emerald-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
                 <FaCheckCircle className="text-emerald-400 text-2xl" />
               </div>
-              <div className="text-3xl font-bold text-emerald-400 mb-2">{getAnsweredCount()}</div>
+              <div className="text-3xl font-bold text-emerald-400 mb-2">{allDoubts.answeredCount + getAnsweredCount()}</div>
               <div className="text-gray-300 font-medium">Answered</div>
             </div>
           </div>
@@ -210,86 +236,71 @@ const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
           </div>
         </div>
         
-        {/* Progress Bar */}
-        <div className="card mb-8">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-white text-lg font-semibold">Progress</h3>
-            <span className="text-orange-400 font-bold text-lg">
-              {Math.round((getAnsweredCount() / unansweredDoubts.length) * 100)}%
-            </span>
-          </div>
-          <div className="w-full bg-gray-700/50 rounded-full h-3 overflow-hidden">
-            <div 
-              className="bg-gradient-to-r from-orange-500 to-red-500 h-3 rounded-full transition-all duration-1000 ease-out shadow-lg progress-bar"
-              style={{ width: `${(getAnsweredCount() / unansweredDoubts.length) * 100}%` }}
-            ></div>
-          </div>
-          <div className="flex justify-between text-sm text-gray-400 mt-2">
-            <span>{getAnsweredCount()} of {unansweredDoubts.length} doubts answered</span>
-            <span>{getUnansweredCount()} remaining</span>
-          </div>
+        {/* Filter Tabs */}
+        <div className="flex items-center justify-center mb-8 bg-white/10 backdrop-blur-sm rounded-xl p-2 border border-white/20">
+          <button
+            onClick={() => setActiveTab('all')}
+            className={`flex-1 py-3 px-4 rounded-lg font-medium transition-all duration-300 flex items-center justify-center ${activeTab === 'all' ? 'bg-gradient-to-r from-blue-500 to-purple-600 text-white shadow-lg' : 'text-gray-300 hover:text-white'}`}
+          >
+            <FaQuestionCircle className="mr-2" />
+            All Doubts
+          </button>
+          <button
+            onClick={() => setActiveTab('answered')}
+            className={`flex-1 py-3 px-4 rounded-lg font-medium transition-all duration-300 flex items-center justify-center ${activeTab === 'answered' ? 'bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-lg' : 'text-gray-300 hover:text-white'}`}
+          >
+            <FaCheckCircle className="mr-2" />
+            Answered
+          </button>
+          <button
+            onClick={() => setActiveTab('unanswered')}
+            className={`flex-1 py-3 px-4 rounded-lg font-medium transition-all duration-300 flex items-center justify-center ${activeTab === 'unanswered' ? 'bg-gradient-to-r from-orange-500 to-red-500 text-white shadow-lg' : 'text-gray-300 hover:text-white'}`}
+          >
+            <FaClock className="mr-2" />
+            Unanswered
+          </button>
         </div>
+        
+        {/* Progress Bar - Only show for unanswered tab */}
+        {activeTab === 'unanswered' && allDoubts.unanswered.length > 0 && (
+          <div className="card mb-8">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-white text-lg font-semibold">Progress</h3>
+              <span className="text-orange-400 font-bold text-lg">
+                {Math.round((getAnsweredCount() / allDoubts.unanswered.length) * 100)}%
+              </span>
+            </div>
+            <div className="w-full bg-gray-700/50 rounded-full h-3 overflow-hidden">
+              <div 
+                className="bg-gradient-to-r from-orange-500 to-red-500 h-3 rounded-full transition-all duration-1000 ease-out shadow-lg progress-bar"
+                style={{ width: `${(getAnsweredCount() / allDoubts.unanswered.length) * 100}%` }}
+              ></div>
+            </div>
+            <div className="flex justify-between text-sm text-gray-400 mt-2">
+              <span>{getAnsweredCount()} of {allDoubts.unanswered.length} doubts answered</span>
+              <span>{getUnansweredCount()} remaining</span>
+            </div>
+          </div>
+        )}
 
-        {/* Unanswered Doubts List */}
+        {/* Doubts List */}
         <div className="space-y-6">
           <div className="flex items-center justify-between">
             <h2 className="text-2xl font-bold text-white flex items-center">
               <FaQuestionCircle className="text-orange-400 mr-3" />
-              Unanswered Doubts
+              {activeTab === 'all' ? 'All Doubts' : activeTab === 'answered' ? 'Answered Doubts' : 'Unanswered Doubts'}
+              <span className="ml-3 bg-white/20 text-white text-sm px-3 py-1 rounded-full">
+                {getFilteredDoubts().length}
+              </span>
             </h2>
-            <button
-              onClick={() => setShowSubmitModal(true)}
-              disabled={getUnansweredCount() > 0}
-              className={`inline-flex items-center px-6 py-3 rounded-xl font-semibold transition-all duration-300 btn-hover ${
-                getUnansweredCount() > 0
-                  ? 'bg-gray-500/50 text-gray-300 cursor-not-allowed'
-                  : 'bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white hover:shadow-lg hover:shadow-emerald-500/25 transform hover:scale-105'
-              }`}
-              title={getUnansweredCount() > 0 ? `Please answer ${getUnansweredCount()} more doubts` : 'Submit all answers'}
-            >
-              <FaSave className="w-5 h-5 mr-2" />
-              Submit All Answers
-            </button>
+            {/* Submit All Answers button functionality removed */}
           </div>
 
-          {/* Debug Information */}
-          <div className="bg-blue-500/20 border border-blue-500/30 rounded-lg p-4 mb-4">
-            <h3 className="text-blue-400 font-bold mb-2">Debug Information:</h3>
-            <p className="text-blue-300 text-sm">Room ID: {roomId}</p>
-            <p className="text-blue-300 text-sm">User ID: {user.id}</p>
-            <p className="text-blue-300 text-sm">Unanswered Doubts Count: {unansweredDoubts.length}</p>
-            <p className="text-blue-300 text-sm">Answers Object Keys: {Object.keys(answers).join(', ')}</p>
-            <div className="flex space-x-2 mt-2">
-              <button
-                onClick={fetchUnansweredDoubts}
-                className="px-3 py-1 bg-blue-600 text-white rounded text-sm hover:bg-blue-700"
-              >
-                Refresh Data
-              </button>
-              <button
-                onClick={async () => {
-                  try {
-                    await axios.post(`${API_BASE_URL}/debug/create-test-doubt`, {
-                      roomId,
-                      hostId: user.id
-                    });
-                    toast.success('Test doubt created! Refreshing...');
-                    setTimeout(fetchUnansweredDoubts, 1000);
-                  } catch (error) {
-                    console.error('Failed to create test doubt:', error);
-                    toast.error('Failed to create test doubt');
-                  }
-                }}
-                className="px-3 py-1 bg-green-600 text-white rounded text-sm hover:bg-green-700"
-              >
-                Create Test Doubt
-              </button>
-            </div>
-          </div>
+          {/* Debug Information section removed */}
 
-          {unansweredDoubts.map((doubt, index) => (
+          {getFilteredDoubts() && getFilteredDoubts().length > 0 ? getFilteredDoubts().map((doubt, index) => (
             <div
-              key={doubt.id}
+              key={doubt.id || index}
               className="bg-white/10 backdrop-blur-sm rounded-xl p-6 border border-white/20 hover:border-orange-400/50 transition-all duration-300 hover:shadow-lg hover:shadow-orange-500/20 transform hover:scale-[1.02] doubt-card card-hover"
               style={{ animationDelay: `${index * 100}ms` }}
             >
@@ -307,7 +318,7 @@ const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
                       </div>
                       <div className="flex items-center space-x-2 text-sm text-gray-400">
                         <FaClock />
-                        <span>{formatDate(doubt.createdAt)}</span>
+                        <span>{doubt.createdAt ? formatDetailedDate(doubt.createdAt) : 'Unknown date'}</span>
                       </div>
                     </div>
                   </div>
@@ -329,98 +340,84 @@ const PostSessionAnswering = ({ roomId, roomTopic, onAnswerSubmitted }) => {
                 </div>
               </div>
               
-              {/* Answer Input */}
-              <div className="space-y-3">
-                <label className="block text-white text-lg font-semibold flex items-center">
-                  <FaReply className="text-orange-400 mr-2" />
-                  Your Answer:
-                </label>
-                <textarea
-                  value={answers[doubt.id] || ''}
-                  onChange={(e) => handleAnswerChange(doubt.id, e.target.value)}
-                  placeholder="Provide a detailed answer to this doubt..."
-                  className="input-field resize-none"
-                  rows={4}
-                />
-                
-                {/* Answer Status */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    {answers[doubt.id]?.trim() ? (
-                      <span className="inline-flex items-center px-3 py-1 bg-emerald-500/20 text-emerald-400 rounded-full text-sm font-medium border border-emerald-500/30 status-badge">
-                        <FaCheckCircle className="w-4 h-4 mr-1" />
-                        Answer ready
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center px-3 py-1 bg-yellow-500/20 text-yellow-400 rounded-full text-sm font-medium border border-yellow-500/30 status-badge">
-                        <FaClock className="w-4 h-4 mr-1" />
-                        Answer required
-                      </span>
-                    )}
+              {/* Answer Section */}
+              {doubt.answered ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-white text-lg font-semibold flex items-center">
+                      <FaReply className="text-emerald-400 mr-2" />
+                      Answer:
+                    </label>
+                    <span className="inline-flex items-center px-3 py-1 bg-emerald-500/20 text-emerald-400 rounded-full text-sm font-medium border border-emerald-500/30 status-badge">
+                      <FaCheckCircle className="w-4 h-4 mr-1" />
+                      Answered
+                    </span>
                   </div>
-                  <div className="text-sm text-gray-400">
-                    {answers[doubt.id]?.length || 0} characters
+                  <div className="bg-emerald-500/10 rounded-lg p-4 border border-emerald-500/20">
+                    <p className="text-gray-200 text-lg leading-relaxed">{doubt.answer}</p>
+                  </div>
+                  <div className="flex justify-between text-sm text-gray-400">
+                    <span>Answered by: {doubt.answeredBy || 'Host'}</span>
+                    <span>{doubt.answeredAt ? formatDetailedDate(doubt.answeredAt) : doubt.answered ? 'Recently answered' : 'Not yet answered'}</span>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="space-y-3">
+                  <label className="block text-white text-lg font-semibold flex items-center">
+                    <FaReply className="text-orange-400 mr-2" />
+                    Your Answer:
+                  </label>
+                  <textarea
+                    value={answers[doubt.id] || ''}
+                    onChange={(e) => handleAnswerChange(doubt.id, e.target.value)}
+                    placeholder="Provide a detailed answer to this doubt..."
+                    className="input-field resize-none"
+                    rows={4}
+                  />
+                  
+                  {/* Answer Status and Submit Button */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center space-x-2">
+                      {answers[doubt.id]?.trim() ? (
+                        <span className="inline-flex items-center px-3 py-1 bg-emerald-500/20 text-emerald-400 rounded-full text-sm font-medium border border-emerald-500/30 status-badge">
+                          <FaCheckCircle className="w-4 h-4 mr-1" />
+                          Answer ready
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-3 py-1 bg-yellow-500/20 text-yellow-400 rounded-full text-sm font-medium border border-yellow-500/30 status-badge">
+                          <FaClock className="w-4 h-4 mr-1" />
+                          Answer required
+                        </span>
+                      )}
+                      <div className="text-sm text-gray-400 ml-2">
+                        {answers[doubt.id]?.length || 0} characters
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => handleSubmitSingleAnswer(doubt.id)}
+                      disabled={!answers[doubt.id]?.trim()}
+                      className={`inline-flex items-center px-4 py-2 rounded-lg font-medium transition-all duration-300 ${!answers[doubt.id]?.trim() ? 'bg-gray-500/50 text-gray-300 cursor-not-allowed' : 'bg-gradient-to-r from-blue-500 to-purple-600 hover:from-blue-600 hover:to-purple-700 text-white hover:shadow-lg hover:shadow-blue-500/25 transform hover:scale-105'}`}
+                    >
+                      <FaPaperPlane className="w-4 h-4 mr-2" />
+                      Submit Answer
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-          ))}
+          )) : (
+            <div className="bg-white/10 backdrop-blur-sm rounded-xl p-6 border border-white/20 text-center">
+              <div className="w-16 h-16 bg-yellow-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
+                <FaQuestionCircle className="text-yellow-400 text-2xl" />
+              </div>
+              <h3 className="text-white text-xl font-semibold mb-2">No {activeTab} doubts found</h3>
+              <p className="text-gray-300">There are no doubts in this category at the moment.</p>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Submit Confirmation Modal */}
-      {showSubmitModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-800/95 backdrop-blur-md rounded-2xl p-8 w-full max-w-lg border border-white/20 shadow-2xl modal-enter">
-            <div className="text-center mb-6">
-              <div className="w-20 h-20 bg-gradient-to-br from-emerald-500 to-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                <FaPaperPlane className="text-white text-3xl" />
-              </div>
-              <h3 className="text-2xl font-bold text-white mb-2">Submit All Answers</h3>
-            </div>
-            
-            <div className="mb-6 p-4 bg-white/10 rounded-xl border border-white/20">
-              <p className="text-gray-300 text-sm mb-2">You're about to submit answers for:</p>
-              <div className="text-white font-bold text-xl text-center">
-                {unansweredDoubts.length} doubt{unansweredDoubts.length !== 1 ? 's' : ''}
-              </div>
-            </div>
-            
-            <p className="text-gray-300 text-sm mb-8 text-center leading-relaxed">
-              This will notify all participants that their doubts have been answered. 
-              Make sure all answers are complete and accurate.
-            </p>
-            
-            <div className="flex justify-center space-x-4">
-              <button
-                onClick={() => setShowSubmitModal(false)}
-                className="px-6 py-3 text-gray-300 hover:text-white transition-colors font-medium"
-                disabled={submitting}
-              >
-                <FaTimes className="w-4 h-4 mr-2 inline" />
-                Cancel
-              </button>
-              <button
-                onClick={handleSubmitAllAnswers}
-                disabled={submitting}
-                className="inline-flex items-center px-6 py-3 bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white rounded-lg font-semibold transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed hover:shadow-lg hover:shadow-emerald-500/25 transform hover:scale-105 btn-hover"
-              >
-                {submitting ? (
-                  <>
-                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                    Submitting...
-                  </>
-                ) : (
-                  <>
-                    <FaPaperPlane className="w-4 h-4 mr-2" />
-                    Submit All Answers
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Submit Confirmation Modal removed */}
 
       <ToastContainer 
         position="top-right"
